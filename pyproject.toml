@@ -41,7 +41,11 @@ packages = ["eos_mcp"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --strict-markers"
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # opentelemetry (via fastmcp) triggers this at import on Python 3.10 and 3.11.
+    "ignore:SelectableGroups dict interface:DeprecationWarning",
+]
 
 [tool.ruff]
 line-length = 100
@@ -57,7 +61,7 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["eos_mcp"]
+files = ["eos_mcp", "webproto"]
 disallow_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
