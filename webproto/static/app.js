@@ -52,6 +52,10 @@ function showPending(action) {
   const item = add("", "confirm");
   item.append(element("p", "Not sent yet. Confirm this action:"));
   item.append(element("pre", `${action.tool} ${literal(action.arguments)}`));
+  if (action.command_line !== undefined) {
+    item.append(element("p", "Console command line when proposed:"));
+    item.append(element("pre", literal(action.command_line)));
+  }
   const row = element("div", "", "actions");
   const yes = element("button", "Confirm", "yes");
   const no = element("button", "Cancel");

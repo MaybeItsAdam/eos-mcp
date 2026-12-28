@@ -47,9 +47,14 @@ Enforced in `webproto/gate.py`, not in a prompt.
   playback, keys and macros.
 - The chat backend only returns proposed calls. It has no route to `confirm`,
   so a `confirm` field or a claim of approval in model output does nothing.
-- A held call is frozen, runs once, expires after 60 seconds, and is refused if
-  the show, Live/Blind state or selection changed since it was proposed. Key
-  presses are also tied to the command line, and Go/Back to the cues.
+- A held call is frozen, runs once and expires after 60 seconds. It is refused if
+  the show, Live/Blind state, selection or command line changed since it was
+  proposed. Go, Back and key presses are also tied to the active and pending cues.
+  Expiry and the console state are checked when the call gets its turn to run.
+- One confirmed action makes every other waiting one stale: ask again. Go and
+  key presses do not wait for the console's answer, so its state alone could
+  look unchanged.
+- The card shows the command line as it was when the action was proposed.
 - The console's own "Please Confirm" needs a second confirmation (the Enter
   press).
 - HTTP: loopback bind, `Host` check, per-run token and `Origin` check on every
@@ -59,8 +64,12 @@ What it does not cover:
 
 - **The stdio MCP server itself has no gate.** Claude Desktop or any other MCP
   client still calls every tool directly.
-- Another program running as the same user can read the page's token and
-  confirm. The gate guards against the model and against other web pages.
+- Any program or user account on this machine can load the page, take the token
+  and confirm: loopback ports are open to all of them. The gate guards against
+  the model and against other web pages.
+- The listener stores every operator's command line in one place, so another
+  operator's typing can replace yours on the card and in the check.
+- Local processes can send the listener false console state over UDP.
 - Console state arrives over UDP, so a change made just before Confirm may not
   have arrived yet.
 - Channel levels are not part of the check, so a look changed by hand between

@@ -41,6 +41,8 @@ def build_server(
     token = secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 10  # seconds a silent connection may hold a thread
+
         def log_message(self, format: str, *args: Any) -> None:
             pass
 

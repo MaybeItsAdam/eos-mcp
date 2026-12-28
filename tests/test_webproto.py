@@ -7,7 +7,8 @@ import json
 import re
 import subprocess
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -15,7 +16,7 @@ import pytest
 from eos_mcp import tools  # noqa: F401  (registers the MCP tools)
 from eos_mcp.app import mcp
 from eos_mcp.osc.listener import listener
-from eos_mcp.state import EosState
+from eos_mcp.state import EosState, snapshot, state
 from webproto.chat import Plan, claude, stub
 from webproto.gate import READ_ONLY, Gate, GateError, console_context
 from webproto.web import build_server
@@ -111,6 +112,99 @@ def test_enter_is_tied_to_the_command_line_it_was_confirmed_against() -> None:
     before = EosState(command_line="LIVE: Cue 1 : Record Cue 2 - Please Confirm")
     after = EosState(command_line="LIVE: Cue 1 : Delete Cue 2 - Please Confirm")
     assert console_context("press_key", before) != console_context("press_key", after)
+
+
+def _live_gate(clock: list[float] | None = None) -> Gate:
+    """A gate wired to the console state the way ``webproto.__main__`` wires it."""
+    now = clock or [0.0]
+    return Gate(
+        mcp,
+        context=lambda tool: console_context(tool, snapshot()),
+        ttl=10,
+        clock=lambda: now[0],
+    )
+
+
+def test_appended_enter_is_tied_to_the_command_line(sent: RecordingUDPClient) -> None:
+    gate = _live_gate()
+    state.command_line = "LIVE: Cue 1 : "
+    held = gate.propose("command_line", {"command": "Enter", "reset": False})
+    state.command_line = "LIVE: Cue 1 : Delete Cue 2"
+    with pytest.raises(GateError):
+        gate.confirm(held["id"])
+    assert sent.messages == []
+    assert held["command_line"] == "LIVE: Cue 1 : "  # the card says what Enter commits
+
+
+def _confirm_behind_a_running_tool(gate: Gate, meanwhile: Callable[[], None]) -> list[Any]:
+    """Confirm while another tool holds the run lock, changing things during the wait."""
+    pending_id = gate.propose("command_line", RECORD)["id"]
+    outcome: list[Any] = []
+
+    def confirm() -> None:
+        try:
+            outcome.append(gate.confirm(pending_id))
+        except GateError as exc:
+            outcome.append(exc)
+
+    with gate._run_lock:
+        thread = threading.Thread(target=confirm)
+        thread.start()
+        deadline = time.monotonic() + 5
+        while gate.pending() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.2)  # let it get as far as the lock
+        meanwhile()
+    thread.join(timeout=10)
+    return outcome
+
+
+def test_console_change_while_waiting_to_run_sends_nothing(sent: RecordingUDPClient) -> None:
+    def change() -> None:
+        state.command_line = "LIVE: Cue 1 : Delete Cue 2"
+
+    [result] = _confirm_behind_a_running_tool(_live_gate(), change)
+    assert isinstance(result, GateError)
+    assert sent.messages == []
+
+
+def test_expiry_while_waiting_to_run_sends_nothing(sent: RecordingUDPClient) -> None:
+    now = [0.0]
+
+    def expire() -> None:
+        now[0] = 11
+
+    [result] = _confirm_behind_a_running_tool(_live_gate(now), expire)
+    assert isinstance(result, GateError)
+    assert sent.messages == []
+
+
+def test_a_second_go_needs_asking_again(sent: RecordingUDPClient) -> None:
+    """Go does not wait for the console, so the cue numbers can still look unchanged."""
+    gate = _live_gate()
+    first, second = gate.propose("go_cue", {}), gate.propose("go_cue", {})
+    gate.confirm(first["id"])
+    once = list(sent.messages)
+    with pytest.raises(GateError):
+        gate.confirm(second["id"])
+    assert sent.messages == once
+
+
+@pytest.mark.parametrize("field", ["active_cue_number", "pending_cue_number", "active_cue_list"])
+def test_go_as_a_key_press_is_tied_to_the_cues(field: str, sent: RecordingUDPClient) -> None:
+    gate = _live_gate()
+    setattr(state, field, "1")
+    held = gate.propose("press_key", {"key_name": "go_0"})
+    setattr(state, field, "2")
+    with pytest.raises(GateError):
+        gate.confirm(held["id"])
+    assert sent.messages == []
+
+
+def test_a_different_show_file_with_the_same_name_is_refused() -> None:
+    before = EosState(show_name="Panto", show_path="a/panto.esf3d")
+    after = EosState(show_name="Panto", show_path="b/panto.esf3d")
+    assert console_context("fire_cue", before) != console_context("fire_cue", after)
 
 
 def test_stub_only_proposes() -> None:

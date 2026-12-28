@@ -53,14 +53,23 @@ TTL_SECONDS = 60.0
 MAX_PENDING = 8
 
 
-def console_context(tool: str, s: EosState) -> tuple[object, ...]:
+def console_context(tool: str, s: EosState) -> dict[str, object]:
     """What the operator was looking at when they were asked to confirm ``tool``."""
-    seen: tuple[object, ...] = (s.show_name, s.live_blind_state, s.active_channels)
-    if tool in ("press_key", "press_softkey"):
-        # Enter commits whatever is on the command line at that moment.
-        seen += (s.command_line,)
-    if tool in ("go_cue", "stop_back_cue"):
-        seen += (s.active_cue_number, s.pending_cue_number)
+    seen: dict[str, object] = {
+        "show": (s.show_name, s.show_path),
+        "live_blind": s.live_blind_state,
+        "selection": s.active_channels,
+        # Enter, and anything appended to the line, commits what is already there.
+        "command_line": s.command_line,
+    }
+    if tool in ("press_key", "go_cue", "stop_back_cue"):
+        # press_key can be Go or Stop/Back too.
+        seen["cues"] = (
+            s.active_cue_list,
+            s.active_cue_number,
+            s.pending_cue_list,
+            s.pending_cue_number,
+        )
     return seen
 
 
@@ -75,6 +84,8 @@ class Pending:
     arguments: dict[str, Any]
     context: object
     expires: float
+    #: How many confirmed actions had finished when this was proposed.
+    actions_before: int
 
 
 class Gate:
@@ -102,6 +113,8 @@ class Gate:
         # Tools share console state and clear parts of it while waiting for
         # replies, so only one runs at a time.
         self._run_lock = threading.Lock()
+        # Confirmed actions finished so far. Written under the run lock.
+        self._actions = 0
 
     def tools(self) -> list[dict[str, Any]]:
         async def _list() -> list[Any]:
@@ -135,13 +148,18 @@ class Gate:
         frozen = copy.deepcopy(arguments)
 
         if tool in READ_ONLY:
-            return {"status": "done", "tool": tool, "result": self._execute(tool, frozen)}
+            with self._run_lock:
+                result = self._execute(tool, frozen)
+            return {"status": "done", "tool": tool, "result": result}
 
         with self._lock:
             self._drop_expired()
             if len(self._pending) >= MAX_PENDING:
                 raise GateError("Too many actions are waiting. Confirm or cancel some first.")
+            # Read before the context: an action finishing in between must count.
+            actions_before = self._actions
             item = Pending(
+                actions_before=actions_before,
                 id=secrets.token_urlsafe(16),
                 tool=tool,
                 arguments=frozen,
@@ -157,17 +175,26 @@ class Gate:
             item = self._pending.pop(pending_id, None)
         if item is None:
             raise GateError("That action is no longer waiting. Nothing was sent.")
-        if self._clock() > item.expires:
-            raise GateError("That confirmation expired. Nothing was sent; ask again.")
-        if self._context(item.tool) != item.context:
-            raise GateError(
-                "The console changed since this was proposed. Nothing was sent; ask again."
-            )
-        return {
-            "status": "done",
-            "tool": item.tool,
-            "result": self._execute(item.tool, item.arguments),
-        }
+        # Checked once this call has its turn: waiting for another tool can
+        # take seconds, and the console can change meanwhile.
+        with self._run_lock:
+            if self._clock() > item.expires:
+                raise GateError("That confirmation expired. Nothing was sent; ask again.")
+            # Go and key presses do not wait for the console to answer, so the
+            # state can still look unchanged straight after another action.
+            if item.actions_before != self._actions:
+                raise GateError(
+                    "Another action ran since this was proposed. Nothing was sent; ask again."
+                )
+            if self._context(item.tool) != item.context:
+                raise GateError(
+                    "The console changed since this was proposed. Nothing was sent; ask again."
+                )
+            try:
+                result = self._execute(item.tool, item.arguments)
+            finally:
+                self._actions += 1
+        return {"status": "done", "tool": item.tool, "result": result}
 
     def cancel(self, pending_id: str) -> bool:
         with self._lock:
@@ -179,12 +206,15 @@ class Gate:
             return [self._describe(p) for p in self._pending.values()]
 
     def _describe(self, item: Pending) -> dict[str, Any]:
-        return {
+        card: dict[str, Any] = {
             "id": item.id,
             "tool": item.tool,
             "arguments": copy.deepcopy(item.arguments),
             "expires_in": max(0, round(item.expires - self._clock())),
         }
+        if isinstance(item.context, dict) and "command_line" in item.context:
+            card["command_line"] = item.context["command_line"]
+        return card
 
     def _drop_expired(self) -> None:
         now = self._clock()
@@ -192,12 +222,13 @@ class Gate:
             del self._pending[key]
 
     def _execute(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Call the tool. The caller holds the run lock."""
+
         async def _call() -> Any:
             async with Client(self._server) as session:
                 return await session.call_tool(tool, arguments, raise_on_error=False)
 
-        with self._run_lock:
-            outcome = asyncio.run(_call())
+        outcome = asyncio.run(_call())
         if outcome.is_error or not isinstance(outcome.structured_content, dict):
             text = " ".join(getattr(c, "text", "") for c in outcome.content)
             return {"ok": False, "error": text or "The tool returned no result."}
