@@ -61,7 +61,7 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["eos_mcp"]
+files = ["eos_mcp", "webproto"]
 disallow_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true

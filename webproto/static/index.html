@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="token" content="__TOKEN__">
+  <title>Eos prototype</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="desk">
+    <section aria-label="Stage and console state">
+      <figure class="view">
+        <canvas id="stage" width="960" height="540" role="img" aria-label="Simulated stage"></canvas>
+        <video id="camera" autoplay muted playsinline hidden></video>
+        <figcaption>
+          <span id="source">Simulated stage and simulated console</span>
+          <button type="button" id="use-camera">Use camera</button>
+        </figcaption>
+      </figure>
+
+      <div class="cue">
+        <output id="cue-number" aria-label="Active cue">-</output>
+        <div>
+          <p id="cue-text">Waiting for the console</p>
+          <p class="muted" id="cue-next"></p>
+        </div>
+      </div>
+
+      <dl class="facts">
+        <dt>Show</dt><dd id="show">-</dd>
+        <dt>Mode</dt><dd id="mode">-</dd>
+        <dt>Selection</dt><dd id="selection">-</dd>
+        <dt>Command line</dt><dd id="command-line">-</dd>
+        <dt>Faders</dt><dd id="faders">-</dd>
+      </dl>
+    </section>
+
+    <section class="chat" aria-label="Chat">
+      <ol id="log" aria-live="polite"></ol>
+      <form id="ask">
+        <label for="message" id="chat-label">Message (stub chat, not AI)</label>
+        <div>
+          <input id="message" autocomplete="off" placeholder="record cue 4" required maxlength="1000">
+          <button type="submit">Send</button>
+        </div>
+      </form>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
